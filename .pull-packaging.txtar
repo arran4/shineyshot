@@ -1,0 +1,17 @@
+-- config.json --
+{
+  "license": "AGPL-3.0-only",
+  "targets": {
+    "arch": {},
+    "nix": {},
+    "cask": {},
+    "ebuild-binary": {
+      "category": "app-misc"
+    },
+    "flatpak": {
+      "id": "io.github.arran4.Shineyshot"
+    }
+  }
+}
+-- adoption-blockers.txt --
+Linux GUI: inspect GoReleaser build configuration, graphical runtime, desktop entry/icon/AppStream and Flatpak permissions. ARMv6/v7 selection and i386 asset compatibility; no macOS/Windows claims. Wire release hook after native verification.
