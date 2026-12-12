@@ -1,0 +1,13 @@
+-- config.json --
+{
+  "license": "AGPL-3.0-only",
+  "targets": {
+    "arch": {},
+    "nix": {},
+    "cask": {},
+    "ebuild-binary": {
+      "category": "app-misc",
+      "arm-variant": "armv6"
+    }
+  }
+}
