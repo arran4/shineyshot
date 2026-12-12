@@ -6,12 +6,8 @@
     "nix": {},
     "cask": {},
     "ebuild-binary": {
-      "category": "app-misc"
-    },
-    "flatpak": {
-      "id": "io.github.arran4.Shineyshot"
+      "category": "app-misc",
+      "arm-variant": "armv6"
     }
   }
 }
--- adoption-blockers.txt --
-Desired final coverage: all eight ecosystems, like Pull Packager. Current GoReleaser explicitly disables Darwin and Windows until non-X11/Wayland platforms are supported; do not pretend cross-platform binaries exist or enable broken builds. First deliver Linux Homebrew, Arch, Nix, Gentoo, Flatpak; verify desktop/icon/AppStream and display/session permissions, archive decoder/ARM fixes and release hook. Add macOS and Windows builds and corresponding targets only when platform-specific capture/editor paths compile and pass functional tests; keep one adoption PR with clear phased follow-up if cross-platform work is substantial.
