@@ -4,7 +4,9 @@
 
 # ShineyShot
 
-ShineyShot brings capture and annotation tools together across four complementary modes so workflows can move from a quick markup to a fully scripted pipeline without switching apps. Updated screencaps for every workflow will land soon.
+ShineyShot brings capture and annotation tools together across four complementary modes so workflows can move from a quick markup to a fully scripted pipeline without switching apps.
+
+![ShineyShot editor with arrows, text, numbering and a highlighted button on a demo image](doc/annotated-hero.png)
 
 ## Installation
 
@@ -135,9 +137,9 @@ When you want a subtle frame around a screenshot, consider enabling the drop-sha
 
 Inside the UI you can tap the `$` toolbar button—or press `$` on the keyboard—to apply the configured shadow once per tab. The control politely steps aside after it runs so you do not accidentally stack multiple shadows on the same image.
 
-### Screenshot
+### Crop selection
 
-![annotate-window.png](doc/annotate-window.png)
+![ShineyShot editor with a rectangular crop selection](doc/crop-selection.png)
 
 ## Modes at a Glance
 
