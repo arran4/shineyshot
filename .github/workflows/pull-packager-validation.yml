@@ -1,6 +1,7 @@
 name: Pull Packager candidate verification
 on:
   pull_request:
+    paths: ['.pull-packaging.txtar', '.goreleaser.yaml', '.github/workflows/pull-packager-validation.yml', '.github/workflows/ci.yml', 'scripts/ci/gentoo-candidate.sh']
   workflow_dispatch:
 permissions:
   contents: read
@@ -21,11 +22,14 @@ jobs:
         with:
           mode: release
           tag: v1.0.9
-          targets: ebuild-binary
           output: candidate
           upload: 'false'
       - name: Verify candidate index
-        run: jq -e '.files | length == 1 and .[0].target == "ebuild" and .[0].path == "app-misc/shineyshot-bin/shineyshot-bin-1.0.9.ebuild"' candidate/pull-packager-index.json
+        run: |
+          jq -e '[.files[].target] | sort == ["arch", "ebuild", "homebrew", "nix"]' candidate/pull-packager-index.json
+          ruby -c candidate/shineyshot.rb
+          bash -n candidate/shineyshot-PKGBUILD
+          bash -n candidate/shineyshot-bin-1.0.9.ebuild
       - name: Install the candidate and open the editor
         env:
           GH_TOKEN: ${{ github.token }}
