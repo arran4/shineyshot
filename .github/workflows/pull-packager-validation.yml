@@ -3,6 +3,11 @@ on:
   pull_request:
     paths: ['.pull-packaging.txtar', '.goreleaser.yaml', '.github/workflows/pull-packager-validation.yml', '.github/workflows/ci.yml', 'scripts/ci/gentoo-candidate.sh']
   workflow_dispatch:
+    inputs:
+      download_candidate:
+        description: Download candidate packaging files for manual inspection
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -38,7 +43,9 @@ jobs:
           sudo apt-get install -y desktop-file-utils xvfb x11-utils xauth
           bash scripts/ci/gentoo-candidate.sh candidate 1.0.9
       - uses: actions/upload-artifact@v7
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.download_candidate == true }}
         with:
           name: package-candidate
           path: candidate/
           if-no-files-found: error
+          retention-days: 1
