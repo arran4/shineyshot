@@ -41,6 +41,7 @@ archives:
       #   format: zip
     files:
       - Makefile
+      - LICENSE
       - assets/shineyshot.desktop
       - assets/icons/shineyshot.svg
       - README.md

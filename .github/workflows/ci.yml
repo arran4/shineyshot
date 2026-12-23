@@ -34,6 +34,11 @@ on:
           - release-rc
           - release-alpha
           - monthly-maintenance
+      prepare_gentoo_draft:
+        description: "Prepare an unpublished stable release with a verified Gentoo recipe"
+        required: false
+        type: boolean
+        default: false
       release_version_override:
         description: "Optional explicit release version (for example 2.4.0 or 2.4.0-rc.2)"
         required: false
@@ -75,6 +80,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+
+          if [[ "${{ inputs.prepare_gentoo_draft }}" == true ]]; then
+            [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main ]]
+            case "${{ inputs.mode }}" in
+              release-major|release-minor|release-patch) ;;
+              *) echo "Gentoo draft preparation requires a stable release mode" >&2; exit 1 ;;
+            esac
+          fi
 
           run_code_checks=false
           run_pr_meta_checks=false
@@ -434,7 +447,7 @@ jobs:
   manual-gh-release:
     name: Manual release creation
     needs: [prepare-release-tag]
-    if: ${{ !failure() && !cancelled() && github.event_name == 'workflow_dispatch' && startsWith(inputs.mode, 'release-') }}
+    if: ${{ !failure() && !cancelled() && github.event_name == 'workflow_dispatch' && startsWith(inputs.mode, 'release-') && !inputs.prepare_gentoo_draft }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -490,6 +503,20 @@ jobs:
       - name: Tag commit for release (workflow_dispatch)
         if: ${{ github.event_name == 'workflow_dispatch' && startsWith(inputs.mode, 'release-') }}
         run: git tag --force ${{ needs.prepare-release-tag.outputs.release_tag }}
+      - name: Reject an existing release for draft preparation
+        if: ${{ inputs.prepare_gentoo_draft }}
+        env:
+          TAG: ${{ needs.prepare-release-tag.outputs.release_tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          error=$(mktemp)
+          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" >/dev/null 2>"$error"; then
+            echo "Release $TAG already exists; refusing to replace it." >&2
+            exit 1
+          fi
+          grep -F 'HTTP 404' "$error" >/dev/null
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@v6
         with:
@@ -497,7 +524,56 @@ jobs:
           version: '~> v2'
           args: >-
             release --clean
+            ${{ inputs.prepare_gentoo_draft && '--draft' || '' }}
             ${{ (github.event_name == 'workflow_dispatch' && (inputs.mode == 'release-test' || inputs.mode == 'release-rc' || inputs.mode == 'release-alpha')) && '--snapshot' || '' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GORELEASER_CURRENT_TAG: ${{ needs.prepare-release-tag.outputs.release_tag }}
+
+      - name: Render the Gentoo candidate from the draft
+        if: ${{ inputs.prepare_gentoo_draft }}
+        uses: arran4/pull-packager@v0.1.15
+        with:
+          mode: release
+          tag: ${{ needs.prepare-release-tag.outputs.release_tag }}
+          targets: ebuild-binary
+          output: gentoo-release-candidate
+          upload: 'false'
+      - name: Validate exact draft assets and test the Gentoo candidate
+        if: ${{ inputs.prepare_gentoo_draft }}
+        env:
+          TAG: ${{ needs.prepare-release-tag.outputs.release_tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" == true ]]
+          candidate=gentoo-release-candidate
+          gh release download "$TAG" --pattern "shineyshot_${TAG#v}_Linux_*.tar.gz" --pattern shineyshot_checksums.txt --dir "$candidate"
+          for arch in x86_64 arm64 armv6 armv7 i386; do
+            archive="shineyshot_${TAG#v}_Linux_$arch.tar.gz"
+            cmp -- "dist/$archive" "$candidate/$archive"
+            (cd "$candidate"; awk -v file="$archive" '$2 == file {print}' shineyshot_checksums.txt | sha256sum --check --strict -)
+          done
+          sudo apt-get install -y desktop-file-utils xvfb xdotool xauth
+          env -u GH_TOKEN bash scripts/ci/gentoo-candidate.sh "$candidate" "${TAG#v}"
+      - name: Attach only the verified recipe and index; leave the draft unpublished
+        if: ${{ inputs.prepare_gentoo_draft }}
+        env:
+          TAG: ${{ needs.prepare-release-tag.outputs.release_tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          candidate=gentoo-release-candidate
+          recipe="shineyshot-bin-${TAG#v}.ebuild"
+          index=pull-packager-index.json
+          checksum=$(sha256sum "$candidate/$recipe" | cut -d ' ' -f1)
+          jq -e --arg recipe "$recipe" --arg checksum "$checksum" --arg tag "$TAG" --arg repo "$GITHUB_REPOSITORY" \
+            '.tag == $tag and .repository == $repo and (.files | length == 1 and .[0].target == "ebuild" and .[0].asset == $recipe and .[0].sha256 == $checksum)' "$candidate/$index"
+          [[ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" == true ]]
+          gh release upload "$TAG" "$candidate/$recipe"
+          gh release upload "$TAG" "$candidate/$index"
+          verify=$(mktemp -d)
+          gh release download "$TAG" --pattern "$recipe" --pattern "$index" --dir "$verify"
+          cmp "$candidate/$recipe" "$verify/$recipe"
+          cmp "$candidate/$index" "$verify/$index"
+          [[ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" == true ]]

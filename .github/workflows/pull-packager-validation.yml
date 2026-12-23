@@ -11,15 +11,23 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: arran4/pull-packager@latest
+      - uses: arran4/pull-packager@v0.1.15
         with:
           mode: release
           tag: v1.0.9
-          targets: cask,arch,nix,ebuild-binary
+          targets: ebuild-binary
           output: candidate
+          upload: 'false'
       - name: Verify candidate index
-        run: jq -e '.files | length > 0' candidate/pull-packager-index.json
-      - uses: actions/upload-artifact@v4
+        run: jq -e '.files | length == 1 and .[0].target == "ebuild" and .[0].path == "app-misc/shineyshot-bin/shineyshot-bin-1.0.9.ebuild"' candidate/pull-packager-index.json
+      - name: Install the candidate and open the editor
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y desktop-file-utils xvfb xdotool xauth
+          bash scripts/ci/gentoo-candidate.sh candidate 1.0.9
+      - uses: actions/upload-artifact@v7
         with:
           name: package-candidate
           path: candidate/

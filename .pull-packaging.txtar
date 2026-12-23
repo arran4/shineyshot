@@ -2,12 +2,44 @@
 {
   "license": "AGPL-3.0-only",
   "targets": {
-    "arch": {},
-    "nix": {},
-    "cask": {},
     "ebuild-binary": {
       "category": "app-misc",
-      "arm-variant": "armv6"
+      "binary": "shineyshot",
+      "archive-id": "release-archives",
+      "arm-variant": "armv7"
     }
   }
+}
+-- ebuild-binary/ebuild.tmpl --
+# SPDX-License-Identifier: MIT
+EAPI=8
+
+DESCRIPTION="Screenshot capture and annotation for X11 and Wayland"
+HOMEPAGE="https://github.com/arran4/shineyshot"
+SRC_URI="
+{{range .Assets}}	{{.GentooArch}}? ( {{.URL}} -> ${P}-{{.Name}} )
+{{end}}"
+S="${WORKDIR}"
+
+LICENSE="AGPL-3"
+SLOT="0"
+KEYWORDS="~amd64 ~arm ~arm64 ~x86"
+IUSE="doc"
+RESTRICT="strip"
+
+# This archive contains an already-built binary and an upstream install-only
+# Makefile. In particular the default EAPI compile phase must not run make.
+src_compile() { :; }
+
+src_install() {
+	dobin shineyshot
+	dosym ../../usr/bin/shineyshot /opt/bin/shineyshot
+	insinto /usr/share/applications
+	doins assets/shineyshot.desktop
+	insinto /usr/share/icons/hicolor/scalable/apps
+	doins assets/icons/shineyshot.svg
+	doman docs/shineyshot.1
+	if use doc; then
+		dodoc README.md
+	fi
 }
