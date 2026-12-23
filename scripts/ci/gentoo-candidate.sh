@@ -94,5 +94,17 @@ XDG_SESSION_TYPE=x11 dbus-run-session -- xvfb-run -a bash -euc '
   "$exe" editor &
   pid=$!
   trap "kill $pid 2>/dev/null || true" EXIT
-  timeout 30 xdotool search --sync --onlyvisible --name "ShineyShot"
+  for attempt in {1..30}; do
+    kill -0 "$pid"
+    tree=$(xwininfo -root -tree)
+    window=$(awk "/ShineyShot - Editor/ {print \$1; exit}" <<< "$tree")
+    if [[ -n "$window" ]] && xwininfo -id "$window" | grep -F "Map State: IsViewable"; then
+      echo "Opened ShineyShot editor window $window"
+      exit 0
+    fi
+    sleep 1
+  done
+  xwininfo -root -tree >&2
+  echo "No viewable ShineyShot editor window appeared" >&2
+  exit 1
 ' bash "$work/native/shineyshot"

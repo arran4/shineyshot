@@ -554,7 +554,7 @@ jobs:
             cmp -- "dist/$archive" "$candidate/$archive"
             (cd "$candidate"; awk -v file="$archive" '$2 == file {print}' shineyshot_checksums.txt | sha256sum --check --strict -)
           done
-          sudo apt-get install -y desktop-file-utils xvfb xdotool xauth
+          sudo apt-get install -y desktop-file-utils xvfb x11-utils xauth
           env -u GH_TOKEN bash scripts/ci/gentoo-candidate.sh "$candidate" "${TAG#v}"
       - name: Attach only the verified recipe and index; leave the draft unpublished
         if: ${{ inputs.prepare_gentoo_draft }}
