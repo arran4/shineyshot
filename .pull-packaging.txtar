@@ -1,3 +1,4 @@
+Native Linux package definitions supplied alongside GoReleaser archives.
 -- config.json --
 {
   "license": "AGPL-3.0-only",
@@ -7,8 +8,30 @@
       "binary": "shineyshot",
       "archive-id": "release-archives",
       "arm-variant": "armv7"
+    },
+    "homebrew": {
+      "archive-id": "release-archives",
+      "platform-assets": {
+        "linux/x86_64": "shineyshot_*_Linux_x86_64.tar.gz",
+        "linux/aarch64": "shineyshot_*_Linux_arm64.tar.gz"
+      }
+    },
+    "arch": {
+      "archive-id": "release-archives",
+      "platform-assets": {
+        "linux/x86_64": "shineyshot_*_Linux_x86_64.tar.gz",
+        "linux/aarch64": "shineyshot_*_Linux_arm64.tar.gz"
+      }
+    },
+    "nix": {
+      "archive-id": "release-archives",
+      "platform-assets": {
+        "linux/x86_64": "shineyshot_*_Linux_x86_64.tar.gz",
+        "linux/aarch64": "shineyshot_*_Linux_arm64.tar.gz"
+      }
     }
-  }
+  },
+  "description": "Screenshot capture and annotation for X11 and Wayland"
 }
 -- ebuild-binary/ebuild.tmpl --
 # SPDX-License-Identifier: MIT
@@ -42,4 +65,82 @@ src_install() {
 	if use doc; then
 		dodoc README.md
 	fi
+}
+-- homebrew-binary.tmpl --
+class {{ rubyClass .Target.ID }} < Formula
+  desc {{json .Description}}
+  homepage {{json .Homepage}}
+  version {{json .Version}}
+  license "AGPL-3.0-only"
+  depends_on :linux
+{{range .Assets}}  on_{{.OS}} do
+    on_{{.Arch}} do
+      url {{json .URL}}
+      sha256 {{json .SHA256}}
+    end
+  end
+{{end}}  def install
+    bin.install "shineyshot"
+    (share/"applications").install "assets/shineyshot.desktop"
+    (share/"icons/hicolor/scalable/apps").install "assets/icons/shineyshot.svg"
+    man1.install "docs/shineyshot.1"
+    doc.install "README.md"
+  end
+
+  test do
+    system "#{bin}/shineyshot", "--help"
+  end
+end
+-- arch-binary.tmpl --
+pkgname={{shellQuote .Target.ID}}
+pkgver={{shellQuote .Version}}
+pkgrel=1
+pkgdesc={{shellQuote .Description}}
+arch=({{range .Assets}}{{if eq .Arch "intel"}}'x86_64'{{else}}'aarch64'{{end}} {{end}})
+url={{shellQuote .Homepage}}
+license=('AGPL-3.0-only')
+options=('!strip' '!debug')
+optdepends=('xdg-desktop-portal: Wayland screenshot portal; install a session-appropriate backend')
+{{range .Assets}}{{if eq .Arch "intel"}}source_x86_64{{else}}source_aarch64{{end}}=({{shellQuote .URL}})
+{{if eq .Arch "intel"}}sha256sums_x86_64{{else}}sha256sums_aarch64{{end}}=({{shellQuote .SHA256}})
+{{end}}
+package() {
+  install -Dm755 "$srcdir/shineyshot" "$pkgdir/usr/bin/shineyshot"
+  install -Dm644 "$srcdir/assets/shineyshot.desktop" "$pkgdir/usr/share/applications/shineyshot.desktop"
+  install -Dm644 "$srcdir/assets/icons/shineyshot.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/shineyshot.svg"
+  install -Dm644 "$srcdir/docs/shineyshot.1" "$pkgdir/usr/share/man/man1/shineyshot.1"
+  install -Dm644 "$srcdir/README.md" "$pkgdir/usr/share/doc/$pkgname/README.md"
+  install -Dm644 "$srcdir/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
+-- nix-binary.tmpl --
+{ stdenvNoCC, fetchurl, lib }:
+let
+  assets = {
+{{range .Assets}}    {{if eq .Arch "intel"}}x86_64-linux{{else}}aarch64-linux{{end}} = { url = {{json .URL}}; sha256 = {{json .SHA256}}; };
+{{end}}  };
+in stdenvNoCC.mkDerivation {
+  pname = {{json .Target.ID}};
+  version = {{json .Version}};
+  src = if builtins.hasAttr stdenvNoCC.hostPlatform.system assets then fetchurl assets.${stdenvNoCC.hostPlatform.system} else null;
+  sourceRoot = ".";
+  dontBuild = true;
+  dontStrip = true;
+  installPhase = ''
+    runHook preInstall
+    install -Dm755 shineyshot "$out/bin/shineyshot"
+    install -Dm644 assets/shineyshot.desktop "$out/share/applications/shineyshot.desktop"
+    install -Dm644 assets/icons/shineyshot.svg "$out/share/icons/hicolor/scalable/apps/shineyshot.svg"
+    install -Dm644 docs/shineyshot.1 "$out/share/man/man1/shineyshot.1"
+    install -Dm644 README.md "$out/share/doc/shineyshot/README.md"
+    install -Dm644 LICENSE "$out/share/licenses/shineyshot/LICENSE"
+    runHook postInstall
+  '';
+  meta = {
+    description = {{nixQuote .Description}};
+    homepage = {{nixQuote .Homepage}};
+    license = lib.licenses.agpl3Only;
+    sourceProvenance = [ lib.sourceTypes.binaryNativeCode ];
+    platforms = builtins.attrNames assets;
+    mainProgram = "shineyshot";
+  };
 }
