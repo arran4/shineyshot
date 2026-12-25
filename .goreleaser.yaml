@@ -86,7 +86,7 @@ release:
   github:
     owner: arran4
     name: shineyshot
-  draft: false
+  draft: true
   prerelease: auto
   footer: |
     ### shineyshot binaries
