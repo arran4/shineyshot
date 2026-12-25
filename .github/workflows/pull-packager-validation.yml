@@ -23,25 +23,38 @@ jobs:
           distribution: goreleaser
           version: '~> v2'
           args: check
-      - uses: arran4/pull-packager@v0.1.15
+      - name: Select latest published release for native candidate test
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=$(gh release view --json tagName --jq .tagName)
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+      - uses: arran4/pull-packager@latest
         with:
           mode: release
-          tag: v1.0.9
+          tag: ${{ steps.release.outputs.tag }}
           output: candidate
           upload: 'false'
       - name: Verify candidate index
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
         run: |
           jq -e '[.files[].target] | sort == ["arch", "ebuild", "homebrew", "nix"]' candidate/pull-packager-index.json
           ruby -c candidate/shineyshot.rb
           bash -n candidate/shineyshot-PKGBUILD
-          bash -n candidate/shineyshot-bin-1.0.9.ebuild
+          bash -n "candidate/shineyshot-bin-$VERSION.ebuild"
       - name: Install the candidate and open the editor
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.release.outputs.version }}
         run: |
           sudo apt-get update
           sudo apt-get install -y desktop-file-utils xvfb x11-utils xauth
-          bash scripts/ci/gentoo-candidate.sh candidate 1.0.9
+          bash scripts/ci/gentoo-candidate.sh candidate "$VERSION"
       - uses: actions/upload-artifact@v7
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.download_candidate == true }}
         with:

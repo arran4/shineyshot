@@ -35,7 +35,7 @@ on:
           - release-alpha
           - monthly-maintenance
       prepare_gentoo_draft:
-        description: "Prepare an unpublished stable release with indexed Linux package recipes"
+        description: "Leave the stable release as a verified, indexed draft instead of publishing it"
         required: false
         type: boolean
         default: false
@@ -374,12 +374,13 @@ jobs:
           mode: install
       - id: tag
         shell: bash
+        env:
+          MODE: ${{ inputs.mode }}
+          OVERRIDE: ${{ inputs.release_version_override }}
         run: |
           set -euo pipefail
           git config --global user.name "github-actions[bot]"
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          MODE="${{ inputs.mode }}"
-          OVERRIDE="${{ inputs.release_version_override }}"
 
           if [[ -n "$OVERRIDE" ]]; then
             OVERRIDE="${OVERRIDE#v}"
@@ -400,7 +401,7 @@ jobs:
               [[ -n "$suffix" ]] && args+=("$suffix")
               next_tag=$(git-tag-inc "${args[@]}")
             else
-              git fetch --tags --force
+              git fetch --tags
               latest=$(git tag -l 'v*' | sed 's/^v//' | sort -V | tail -n 1)
               [[ -z "$latest" ]] && latest='0.0.0'
 
@@ -432,8 +433,8 @@ jobs:
             echo "Invalid tag format: $next_tag" >&2
             exit 1
           }
-          git fetch --tags --force
-          if git rev-parse "$next_tag" >/dev/null 2>&1; then
+          git fetch --tags
+          if git show-ref --verify --quiet "refs/tags/$next_tag"; then
             echo "Tag already exists: $next_tag" >&2
             echo "Choose a new mode or set release_version_override." >&2
             exit 1
@@ -444,53 +445,10 @@ jobs:
           IFS='.' read -r maj min pat <<< "$clean_tag"
           echo "next_version=${maj:-0}.${min:-0}.$(( ${pat:-0} + 1 ))-SNAPSHOT" >> "$GITHUB_OUTPUT"
 
-  manual-gh-release:
-    name: Manual release creation
-    needs: [prepare-release-tag]
-    if: ${{ !failure() && !cancelled() && github.event_name == 'workflow_dispatch' && startsWith(inputs.mode, 'release-') && !inputs.prepare_gentoo_draft }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      discussions: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Sync version source with highest existing tag first
-        run: |
-          set -euo pipefail
-          git fetch --tags --force
-      - name: Push prepared tag (retry)
-        env:
-          TAG: ${{ needs.prepare-release-tag.outputs.release_tag }}
-        run: |
-          set -euo pipefail
-          git tag "$TAG"
-          git push origin "$TAG" || { sleep 2; git push origin "$TAG"; }
-      - name: Create release with generated notes + discussion
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ needs.prepare-release-tag.outputs.release_tag }}
-        run: |
-          set -euo pipefail
-          prerelease=""
-          case "${{ inputs.mode }}" in
-            release-test|release-rc|release-alpha) prerelease="--prerelease" ;;
-          esac
-
-          discussion_arg="--discussion-category Announcements"
-
-          if [[ -n "$prerelease" ]]; then
-            gh release create "$TAG" --generate-notes $prerelease || true
-          else
-            gh release create "$TAG" --generate-notes $discussion_arg || \
-              gh release create "$TAG" --generate-notes
-          fi
-
   goreleaser:
     name: GoReleaser
-    needs: [route, discover, go-test, prepare-release-tag]
-    if: ${{ !failure() && !cancelled() && needs.discover.outputs.has_go == 'true' && needs.discover.outputs.has_goreleaser == 'true' && (((github.event_name == 'push') && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && startsWith(inputs.mode, 'release-'))) }}
+    needs: [route, discover, go-test, go-vet, prepare-release-tag]
+    if: ${{ !failure() && !cancelled() && needs.go-test.result == 'success' && needs.discover.outputs.has_goreleaser == 'true' && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && startsWith(inputs.mode, 'release-') && needs.prepare-release-tag.result == 'success')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -500,40 +458,100 @@ jobs:
         with:
           go-version-file: go.mod
       - run: sudo apt-get update && sudo apt-get install -y build-essential pkg-config libgl1-mesa-dev xorg-dev libwayland-dev libxkbcommon-dev
-      - name: Tag commit for release (workflow_dispatch)
-        if: ${{ github.event_name == 'workflow_dispatch' && startsWith(inputs.mode, 'release-') }}
-        run: git tag --force ${{ needs.prepare-release-tag.outputs.release_tag }}
-      - name: Reject an existing release for draft preparation
-        if: ${{ inputs.prepare_gentoo_draft }}
+      - name: Select release mode and tag
+        id: release
         env:
-          TAG: ${{ needs.prepare-release-tag.outputs.release_tag }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && needs.prepare-release-tag.outputs.release_tag || github.ref_name }}
+          MODE: ${{ inputs.mode }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          error=$(mktemp)
-          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" >/dev/null 2>"$error"; then
-            echo "Release $TAG already exists; refusing to replace it." >&2
-            exit 1
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
+          args="release --clean"
+          stable=false
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            case "$MODE" in
+              release-major|release-minor|release-patch)
+                [[ "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" == refs/heads/master ]]
+                [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+                ;;
+              release-test|release-rc|release-alpha) args+=" --snapshot" ;;
+            esac
           fi
-          grep -F 'HTTP 404' "$error" >/dev/null
+
+          if [[ "$args" != *--snapshot* ]]; then
+            if [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              stable=true
+            fi
+            gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+              jq -e --arg tag "$TAG" 'all(.[][]; .tag_name != $tag)' >/dev/null
+          fi
+
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            # Never move an existing tag. Snapshots use a local tag only.
+            if [[ "$stable" == true ]]; then
+              existing=$(git ls-remote --refs origin "refs/tags/$TAG")
+              [[ -z "$existing" ]]
+            fi
+            git tag "$TAG"
+            if [[ "$stable" == true ]]; then
+              git push origin "refs/tags/$TAG:refs/tags/$TAG"
+            fi
+          fi
+          if [[ "$args" != *--snapshot* ]]; then
+            # A receiver must be able to resolve the immutable release source.
+            remote=$(git ls-remote --tags origin "refs/tags/$TAG" "refs/tags/$TAG^{}")
+            target=$(awk -v ref="refs/tags/$TAG" '$2 == ref {tag=$1} $2 == ref "^{}" {peeled=$1} END {print (peeled ? peeled : tag)}' <<< "$remote")
+            [[ "$target" == "$(git rev-parse HEAD)" ]]
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "args=$args" >> "$GITHUB_OUTPUT"
+          echo "stable=$stable" >> "$GITHUB_OUTPUT"
+
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@v6
         with:
           distribution: goreleaser
           version: '~> v2'
-          args: >-
-            release --clean
-            ${{ inputs.prepare_gentoo_draft && '--draft' || '' }}
-            ${{ (github.event_name == 'workflow_dispatch' && (inputs.mode == 'release-test' || inputs.mode == 'release-rc' || inputs.mode == 'release-alpha')) && '--snapshot' || '' }}
+          args: ${{ steps.release.outputs.args }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GORELEASER_CURRENT_TAG: ${{ needs.prepare-release-tag.outputs.release_tag }}
+          GORELEASER_CURRENT_TAG: ${{ steps.release.outputs.tag }}
 
-      - name: Attach package definitions and completion index to the draft
-        if: ${{ inputs.prepare_gentoo_draft }}
-        uses: arran4/pull-packager@v0.1.15
+      - name: Attach package definitions and completion index
+        if: ${{ steps.release.outputs.stable == 'true' }}
+        uses: arran4/pull-packager@latest
         with:
           mode: release
-          tag: ${{ needs.prepare-release-tag.outputs.release_tag }}
+          tag: ${{ steps.release.outputs.tag }}
           upload: 'true'
+
+      - name: Verify package index
+        if: ${{ steps.release.outputs.stable == 'true' }}
+        run: |
+          set -euo pipefail
+          test -s candidate/pull-packager-index.json
+          jq -e '[.files[].target] | sort == ["arch", "ebuild", "homebrew", "nix"]' candidate/pull-packager-index.json
+      - name: Verify exact Gentoo release candidate
+        if: ${{ steps.release.outputs.stable == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y desktop-file-utils xvfb x11-utils xauth
+          bash scripts/ci/gentoo-candidate.sh candidate "${TAG#v}"
+
+      - name: Publish verified stable release
+        if: ${{ steps.release.outputs.stable == 'true' && !inputs.prepare_gentoo_draft }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag }}
+        run: gh release edit "$TAG" --draft=false
+
+      - name: Publish tagged prerelease without stable package definitions
+        if: ${{ steps.release.outputs.stable == 'false' && !contains(steps.release.outputs.args, '--snapshot') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag }}
+        run: gh release edit "$TAG" --draft=false
